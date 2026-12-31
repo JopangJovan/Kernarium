@@ -38,10 +38,11 @@ jobs:
         run: kernel/mainline-6.18/build/build-kernel.sh --slice arm64 --build /Volumes/kern/build-arm64
       - name: Package kernel bundle
         run: |
+          mkdir -p .build/kernel/artifacts
           . kernel/mainline-6.18/artifacts/accepted-4k.env
           python3 kernel/mainline-6.18/build/publish-artifact.py \
             --source /Volumes/kern/linux --build /Volumes/kern/build-arm64 --slice arm64 \
-            --output-root .build/kernel/artifacts --release-id "$UML_KERNEL_ARTIFACT_RELEASE_ID" \
+            --output-root "$GITHUB_WORKSPACE/.build/kernel/artifacts" --release-id "$UML_KERNEL_ARTIFACT_RELEASE_ID" \
             --objcopy "$(brew --prefix llvm)/bin/llvm-objcopy"
           tar -czf kernel-bundle.tar.gz -C .build/kernel artifacts
       - uses: actions/upload-artifact@v4

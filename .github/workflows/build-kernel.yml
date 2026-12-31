@@ -1,0 +1,46 @@
+name: Build Linux kernel
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  kernel:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          brew install llvm lld make cmake ninja meson pkg-config autoconf automake libtool gettext gperf groff
+          for p in llvm/bin lld/bin make/libexec/gnubin libtool/libexec/gnubin gettext/bin; do
+            echo "$(brew --prefix)/opt/$p" >> "$GITHUB_PATH"
+          done
+      - name: Case-sensitive volume for the Linux source
+        run: |
+          hdiutil create -type SPARSE -size 40g -fs "Case-sensitive APFS" -volname kern "$RUNNER_TEMP/kern"
+          hdiutil attach "$RUNNER_TEMP/kern.sparseimage"
+          echo "UML_KERNEL_SOURCE_DIR=/Volumes/kern/linux" > kernel/mainline-6.18/source-location.conf
+          git config --global user.name "kernel-build"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - name: Kernel host tools
+        run: |
+          dependencies/prepare.sh --product kernel-host-tools
+          dependencies/prepare.sh --archive-manifest dependencies/kernel-host-tools/archives.tsv
+          dependencies/build-kernel-host-tools.sh
+      - name: Prepare Linux source
+        run: kernel/mainline-6.18/scripts/prepare-source.sh
+      - name: Build kernel
+        run: kernel/mainline-6.18/build/build-kernel.sh --slice arm64 --build /Volumes/kern/build-arm64
+      - name: Package kernel bundle
+        run: |
+          . kernel/mainline-6.18/artifacts/accepted-4k.env
+          python3 kernel/mainline-6.18/build/publish-artifact.py \
+            --source /Volumes/kern/linux --build /Volumes/kern/build-arm64 --slice arm64 \
+            --output-root .build/kernel/artifacts --release-id "$UML_KERNEL_ARTIFACT_RELEASE_ID" \
+            --objcopy "$(brew --prefix llvm)/bin/llvm-objcopy"
+          tar -czf kernel-bundle.tar.gz -C .build/kernel artifacts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-kernel-arm64
+          path: kernel-bundle.tar.gz
+          retention-days: 30

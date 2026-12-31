@@ -9,6 +9,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+      - name: Use a newer Xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
       - name: Tools
         run: |
           brew install llvm lld make cmake ninja meson pkg-config autoconf automake libtool gettext gperf groff
@@ -30,6 +32,9 @@ jobs:
       - name: Prepare Linux source
         run: kernel/mainline-6.18/scripts/prepare-source.sh
       - name: Build kernel
+        env:
+          # The kernel's host helper tools otherwise stop on warnings from Apple's SDK headers.
+          WERROR: "0"
         run: kernel/mainline-6.18/build/build-kernel.sh --slice arm64 --build /Volumes/kern/build-arm64
       - name: Package kernel bundle
         run: |

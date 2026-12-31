@@ -1,0 +1,91 @@
+name: Build Kernarium app (unsigned)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: macos-15
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Use a newer Xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          xcodebuild -version
+          xcodebuild -downloadComponent MetalToolchain
+      - name: Tools
+        run: |
+          brew install llvm lld make cmake ninja meson pkg-config autoconf automake libtool gettext gperf groff bison flex glslang
+          for p in llvm/bin lld/bin make/libexec/gnubin libtool/libexec/gnubin gettext/bin bison/bin flex/bin; do
+            echo "$(brew --prefix)/opt/$p" >> "$GITHUB_PATH"
+          done
+          python3 -m venv .build/gpu-tools-venv
+          .build/gpu-tools-venv/bin/pip install meson mako pyyaml packaging
+          git config --global user.name "kernel-build"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - uses: actions/cache/restore@v4
+        id: deps
+        with:
+          path: .build/dependencies
+          key: deps-v1-${{ hashFiles('dependencies/**') }}
+      - name: Graphics and network libraries
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: |
+          dependencies/prepare.sh --product apple-gpu-vulkan-experiment
+          dependencies/build-apple-gpu.sh --platform ios
+          dependencies/prepare.sh --product ios-network
+          dependencies/build-ios-network.sh --platform ios
+      - name: Kernel host tools
+        run: |
+          if [ ! -x .build/dependencies/kernel-host-tools/bin/pahole ]; then
+            dependencies/prepare.sh --product kernel-host-tools
+            dependencies/prepare.sh --archive-manifest dependencies/kernel-host-tools/archives.tsv
+            dependencies/build-kernel-host-tools.sh
+          fi
+      - uses: actions/cache/save@v4
+        if: steps.deps.outputs.cache-hit != 'true'
+        with:
+          path: .build/dependencies
+          key: deps-v1-${{ hashFiles('dependencies/**') }}
+      - name: Linux kernel
+        env:
+          WERROR: "0"
+        run: |
+          hdiutil create -type SPARSE -size 20g -fs "Case-sensitive APFS" -volname kern "$RUNNER_TEMP/kern"
+          hdiutil attach "$RUNNER_TEMP/kern.sparseimage"
+          echo "UML_KERNEL_SOURCE_DIR=/Volumes/kern/linux" > kernel/mainline-6.18/source-location.conf
+          kernel/mainline-6.18/scripts/prepare-source.sh
+          kernel/mainline-6.18/build/build-kernel.sh --slice arm64 --build /Volumes/kern/build-arm64
+          mkdir -p .build/kernel/artifacts
+          . kernel/mainline-6.18/artifacts/accepted-4k.env
+          python3 kernel/mainline-6.18/build/publish-artifact.py \
+            --source /Volumes/kern/linux --build /Volumes/kern/build-arm64 --slice arm64 \
+            --output-root "$GITHUB_WORKSPACE/.build/kernel/artifacts" --release-id "$UML_KERNEL_ARTIFACT_RELEASE_ID" \
+            --objcopy "$(brew --prefix llvm)/bin/llvm-objcopy"
+      - name: Android kernel bundle from the upstream release
+        env:
+          URL: https://github.com/imxieyi/Kernarium/releases/download/andarium-1.4/android-6.18-arm64-4k-20261223-kcrc3-android-arm64.tar.gz
+        run: |
+          mkdir "$RUNNER_TEMP/android"
+          curl -sSL --fail -o "$RUNNER_TEMP/android.tar.gz" "$URL"
+          tar -xzf "$RUNNER_TEMP/android.tar.gz" -C "$RUNNER_TEMP/android"
+          manifest="$(find "$RUNNER_TEMP/android" -name kernel-artifact.json | head -1)"
+          cp -R "$(dirname "$manifest")" .build/kernel/artifacts/
+          ls .build/kernel/artifacts
+      - name: Package the frameworks
+        run: Kernarium/scripts/package-ios-frameworks.sh --sdk device
+      - name: Build the app without signing
+        run: |
+          xcodebuild -project Kernarium/Kernarium.xcodeproj -scheme Kernarium -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO build
+          app="$(find "$RUNNER_TEMP/dd/Build/Products/Release-iphoneos" -maxdepth 1 -name '*.app' | head -1)"
+          codesign --force --sign - --entitlements Kernarium/Kernarium/Kernarium.entitlements "$app"
+          mkdir Payload && cp -R "$app" Payload/
+          zip -qry Kernarium-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kernarium-ipa
+          path: Kernarium-unsigned.ipa
+          retention-days: 30

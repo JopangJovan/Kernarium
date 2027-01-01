@@ -30,13 +30,13 @@ jobs:
           path: boot-base/uml-boot-base-aarch64.cpio.gz
   app:
     needs: boot-base
-    runs-on: macos-26
+    # The display code calls an iOS 27 SDK method.
+    runs-on: xcode-27
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
-      - name: Use a newer Xcode
+      - name: Prepare Xcode
         run: |
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
           xcodebuild -version
           xcodebuild -downloadComponent MetalToolchain
       - name: Tools

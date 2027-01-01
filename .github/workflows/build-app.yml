@@ -117,6 +117,20 @@ jobs:
           manifest="$(find "$RUNNER_TEMP/android" -name kernel-artifact.json | head -1)"
           cp -R "$(dirname "$manifest")" .build/kernel/artifacts/
           ls .build/kernel/artifacts
+      - name: Precompiled Android code from the upstream release
+        env:
+          URL: https://github.com/imxieyi/Kernarium/releases/download/andarium-1.4/lineage24-mainline6.18-4k-20261224-los24-r44-aot.tar.gz
+          SHA256: 3068d6843a42ffdd7382a392e45bbe4c590b73b1806be6fddbbb6763b1e0d470
+        run: |
+          curl -sSL --fail -o "$RUNNER_TEMP/aot.tar.gz" "$URL"
+          echo "$SHA256  $RUNNER_TEMP/aot.tar.gz" | shasum -a 256 -c -
+          mkdir "$RUNNER_TEMP/aot"
+          tar -xzf "$RUNNER_TEMP/aot.tar.gz" -C "$RUNNER_TEMP/aot"
+          . android/lineage-24/metadata/accepted-release.env
+          dest=".build/android/aot/$LINEAGE24_ACCEPTED_DIRECTORY_NAME"
+          mkdir -p "$dest"
+          cp -R "$(dirname "$(find "$RUNNER_TEMP/aot" -name artifact.json | head -1)")/." "$dest/"
+          ls "$dest"
       - name: Package the frameworks
         run: Kernarium/scripts/package-ios-frameworks.sh --sdk device
       - name: Build the app without signing

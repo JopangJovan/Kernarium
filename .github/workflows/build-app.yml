@@ -63,6 +63,14 @@ jobs:
             --source /Volumes/kern/linux --build /Volumes/kern/build-arm64 --slice arm64 \
             --output-root "$GITHUB_WORKSPACE/.build/kernel/artifacts" --release-id "$UML_KERNEL_ARTIFACT_RELEASE_ID" \
             --objcopy "$(brew --prefix llvm)/bin/llvm-objcopy"
+      - name: Accept the rebuilt kernel's release string
+        run: |
+          d=kernel/mainline-6.18/artifacts/accepted-4k.env
+          . "$d"
+          rel="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["release"])' ".build/kernel/artifacts/$UML_KERNEL_ARTIFACT_DIRECTORY_NAME/kernel-artifact.json")"
+          sed -i '' "s/^UML_KERNEL_ARTIFACT_RELEASE=.*/UML_KERNEL_ARTIFACT_RELEASE='$rel'/" "$d"
+          # Packaging builds from HEAD; this commit stays on the runner.
+          git commit -m "Accept the kernel built in this run" -- "$d"
       - name: Android kernel bundle from the upstream release
         env:
           URL: https://github.com/imxieyi/Kernarium/releases/download/andarium-1.4/android-6.18-arm64-4k-20261223-kcrc3-android-arm64.tar.gz

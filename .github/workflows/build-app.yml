@@ -17,7 +17,7 @@ jobs:
       - name: Tools
         run: |
           brew install llvm lld make cmake ninja meson pkg-config autoconf automake libtool gettext gperf groff bison flex glslang
-          for p in llvm/bin lld/bin make/libexec/gnubin libtool/libexec/gnubin gettext/bin bison/bin flex/bin; do
+          for p in llvm/bin lld/bin make/libexec/gnubin libtool/libexec/gnubin gettext/bin flex/bin; do
             echo "$(brew --prefix)/opt/$p" >> "$GITHUB_PATH"
           done
           python3 -m venv .build/gpu-tools-venv

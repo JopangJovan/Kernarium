@@ -4,7 +4,32 @@ on:
 permissions:
   contents: read
 jobs:
+  boot-base:
+    # The accepted archive is not published, so build one with the project's producer.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: base
+        with:
+          path: boot-base
+          key: boot-base-v1-${{ hashFiles('tools/rootfs/starter/**') }}
+      - name: Build the boot base
+        if: steps.base.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential bc cpio file rsync unzip
+          tools/rootfs/starter/build-all.sh --work "$RUNNER_TEMP/work" \
+            --output "$RUNNER_TEMP/release" --product boot-base-aarch64
+          mkdir boot-base
+          cp "$RUNNER_TEMP/release/uml-boot-base-aarch64.cpio.gz" boot-base/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: boot-base
+          path: boot-base/uml-boot-base-aarch64.cpio.gz
   app:
+    needs: boot-base
     runs-on: macos-26
     timeout-minutes: 350
     steps:
@@ -63,14 +88,25 @@ jobs:
             --source /Volumes/kern/linux --build /Volumes/kern/build-arm64 --slice arm64 \
             --output-root "$GITHUB_WORKSPACE/.build/kernel/artifacts" --release-id "$UML_KERNEL_ARTIFACT_RELEASE_ID" \
             --objcopy "$(brew --prefix llvm)/bin/llvm-objcopy"
-      - name: Accept the rebuilt kernel's release string
+      - uses: actions/download-artifact@v4
+        with:
+          name: boot-base
+          path: ${{ runner.temp }}/boot-base
+      - name: Accept the rebuilt kernel and boot base
         run: |
           d=kernel/mainline-6.18/artifacts/accepted-4k.env
           . "$d"
           rel="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["release"])' ".build/kernel/artifacts/$UML_KERNEL_ARTIFACT_DIRECTORY_NAME/kernel-artifact.json")"
           sed -i '' "s/^UML_KERNEL_ARTIFACT_RELEASE=.*/UML_KERNEL_ARTIFACT_RELEASE='$rel'/" "$d"
+          b=tools/rootfs/boot-ramdisk/accepted-aarch64.env
+          . "$b"
+          base="$RUNNER_TEMP/boot-base/$UML_BOOT_BASE_FILE"
+          mkdir -p ".build/rootfs/$UML_BOOT_BASE_RELEASE"
+          cp "$base" ".build/rootfs/$UML_BOOT_BASE_RELEASE/"
+          sed -i '' -e "s/^UML_BOOT_BASE_SIZE=.*/UML_BOOT_BASE_SIZE=$(stat -f %z "$base")/" \
+            -e "s/^UML_BOOT_BASE_SHA256=.*/UML_BOOT_BASE_SHA256='$(shasum -a 256 "$base" | cut -d' ' -f1)'/" "$b"
           # Packaging builds from HEAD; this commit stays on the runner.
-          git commit -m "Accept the kernel built in this run" -- "$d"
+          git commit -m "Accept the inputs built in this run" -- "$d" "$b"
       - name: Android kernel bundle from the upstream release
         env:
           URL: https://github.com/imxieyi/Kernarium/releases/download/andarium-1.4/android-6.18-arm64-4k-20261223-kcrc3-android-arm64.tar.gz
